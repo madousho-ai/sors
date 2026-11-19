@@ -41,11 +41,45 @@ def select_bindings(items: list[V5Item], keys) -> list[V5Item]:
     return [replace(items[i], pair=new.get(items[i].pair), contrast=new.get(items[i].contrast)) for i in keep]
 
 
+def _taken_and_rest(split: dict, n: dict) -> tuple[list[int], list[list[int]]]:
+    """与 ladder_pool 同样按顺序取够每类 n 道: 返回取到的下标, 以及各类没取到的材料组."""
+    taken, rest = [], []
+    for c, groups in split["order"].items():
+        got, k = [], 0
+        while k < len(groups) and len(got) < n.get(c, 0):
+            got += groups[k]
+            k += 1
+        taken += got
+        rest += groups[k:]
+    return taken, rest
+
+
+def _extra(items: list[V5Item], rest: list[list[int]], rule: dict) -> list[int]:
+    """一条加量规则 (spec 的 extra): 各类没取到的材料组里, 选项 >= min_options 的绑定. 组按 sha256(salt + 领域/材料) 排序,
+    前面的组凑够 eval_n 道这样的题作留出 (整组不训练), 其余组按顺序只取这样的题, 取够 n 道. 小 n 是大 n 的前缀."""
+    long = lambda i: len(items[i].rows) >= rule["min_options"]  # noqa: E731
+    gid = lambda g: f"{items[g[0]].domain}/{items[g[0]].context_id}"  # noqa: E731
+    cand = sorted((g for g in rest if any(long(i) for i in g)),
+                  key=lambda g: hashlib.sha256((rule["salt"] + gid(g)).encode()).hexdigest())
+    held, k = 0, 0
+    while k < len(cand) and held < rule["eval_n"]:
+        held += sum(long(i) for i in cand[k])
+        k += 1
+    return [i for g in cand[k:] for i in g if long(i)][:rule["n"]]
+
+
 def build_selection(items: list[V5Item], spec: dict, drop: set[str] = frozenset()) -> list[tuple[str, str, str]]:
-    """按 spec 生成名单: 每类先按材料组留出 eval_n 道评测题, 再按固定顺序取够 n 道; drop 里的材料连同它的改动材料去掉."""
+    """按 spec 生成名单: 每类先按材料组留出 eval_n 道评测题, 再按固定顺序取够 n 道; drop 里的材料连同它的改动材料去掉.
+    spec 的 extra (可选, v6.1 起): 加量规则的列表, 见 _extra; 名单按原顺序排."""
     split = ladder_split(items, spec["classes"], eval_n=spec["eval_n"], drop=set(drop), salt=spec["salt"])
-    pool, _ = ladder_pool(split, spec["n"])
-    return [(it.domain, it.context_id, it.question_id) for it in pool]
+    if not spec.get("extra"):
+        pool, _ = ladder_pool(split, spec["n"])
+        return [(it.domain, it.context_id, it.question_id) for it in pool]
+    taken, rest = _taken_and_rest(split, spec["n"])
+    keep = set(taken)
+    for rule in spec["extra"]:
+        keep |= set(_extra(items, rest, rule))
+    return [(items[i].domain, items[i].context_id, items[i].question_id) for i in sorted(keep)]
 
 
 def load_synth_v6(data_dir=None, *, datasets_dir=None) -> list[V5Item]:

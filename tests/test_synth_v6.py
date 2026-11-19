@@ -123,3 +123,42 @@ def test_training_on_synth_v6_reads_only_the_selection_and_records_it():
     assert len(sample(4, random.Random(0))) == 4
     parser = _mod.build_parser()
     assert "-fallback0.5" in _mod.run_tag(parser.parse_args(["--dataset", "synth-v6"]))
+
+
+# ---- extra: 长菜单加量 (v6.1)
+
+def _v5(ctx, k, q="q"):
+    from sors.data.synth_v5 import V5Item
+    return V5Item(domain="d", context_id=ctx, question_id=q, kind="k", goal="breadth", label="", texts=["t"], asks=["a"],
+                  rows=[f"r{j}" for j in range(k)], bare=None, qtype="choice", target=None, gold=0)
+
+
+def _long_items():
+    return [it for m in range(200) for it in (_v5(f"cancel#{m}/b", 40 if m % 2 else 3, "q1"), _v5(f"cancel#{m}/b", 3, "q2"))]
+
+
+def test_extra_long_menus_come_only_from_material_groups_the_classes_did_not_take():
+    items = _long_items()
+    base = {"classes": {"base": ["base"]}, "n": {"base": 20}, "eval_n": 10, "salt": "t:"}
+    plain = set(build_selection(items, base))
+    spec = dict(base, extra=[{"name": "longmenu", "min_options": 30, "eval_n": 6, "n": 15, "salt": "lm:"}])
+    keys = build_selection(items, spec)
+    added = [k for k in keys if k not in plain]
+    assert plain <= set(keys) and len(added) == 15
+    rows = {(it.domain, it.context_id, it.question_id): it for it in items}
+    assert all(len(rows[k].rows) >= 30 for k in added)
+    taken = {c for _, c, _ in plain}
+    assert not {c for _, c, _ in added} & taken
+
+
+def test_a_smaller_extra_n_is_a_prefix_and_its_held_out_menus_never_train():
+    items = _long_items()
+    base = {"classes": {"base": ["base"]}, "n": {"base": 20}, "eval_n": 10, "salt": "t:"}
+    plain = set(build_selection(items, base))
+    small = set(build_selection(items, dict(base, extra=[{"name": "lm", "min_options": 30, "eval_n": 6, "n": 5, "salt": "lm:"}])))
+    big = build_selection(items, dict(base, extra=[{"name": "lm", "min_options": 30, "eval_n": 6, "n": 1000, "salt": "lm:"}]))
+    assert small <= set(big)
+    long_total = sum(len(it.rows) >= 30 for it in items)
+    long_in_big = sum(len(it.rows) >= 30 for it in items if (it.domain, it.context_id, it.question_id) in set(big))
+    assert long_in_big < long_total  # 留出的长菜单题永远不进训练
+
