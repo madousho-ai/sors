@@ -21,8 +21,8 @@ from sors.data.synth_v5 import load_synth_v5
 from sors.data.synth_v6 import NAME, build_selection, source_sha256
 
 
-def selection(root: pathlib.Path) -> dict:
-    v6 = root / NAME
+def selection(root: pathlib.Path, name: str = NAME) -> dict:
+    v6 = root / name
     spec = json.loads((v6 / "spec.json").read_text(encoding="utf-8"))
     drop_spec = json.loads((v6 / "drop.json").read_text(encoding="utf-8"))
     drop = set(drop_spec.get("contexts", []))
@@ -38,11 +38,12 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     add_datasets_argument(ap)
     ap.add_argument("--check", action="store_true", help="重算并与 selection.json 比对, 不写文件")
+    ap.add_argument("--name", default=NAME, help=f"名单目录, 默认 {NAME} (另有 synth-intents-v6.1 ...)")
     args = ap.parse_args(argv)
     root = datasets_root(args.datasets_dir)
-    sel = selection(root)
+    sel = selection(root, args.name)
     text = json.dumps(sel, ensure_ascii=False, separators=(",", ":")) + "\n"
-    path = root / NAME / "selection.json"
+    path = root / args.name / "selection.json"
     if args.check:
         same = path.exists() and path.read_text(encoding="utf-8") == text
         print(f"{path}: {'up to date' if same else 'differs from a fresh build'} ({len(sel['bindings'])} bindings)")

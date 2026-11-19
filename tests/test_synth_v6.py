@@ -162,3 +162,22 @@ def test_a_smaller_extra_n_is_a_prefix_and_its_held_out_menus_never_train():
     long_in_big = sum(len(it.rows) >= 30 for it in items if (it.domain, it.context_id, it.question_id) in set(big))
     assert long_in_big < long_total  # 留出的长菜单题永远不进训练
 
+
+def test_synth_v6_1_is_its_own_selector_and_reads_its_own_directory():
+    import random
+    from test_train_cli import _args, _mod
+    assert _mod.parse_datasets("synth-v6.1") == ["synth-v6.1"]
+    with pytest.raises(SystemExit):
+        _mod.parse_datasets("synth-v6.1+synth-v6")
+    full = load_synth_v5(_data(telecom=(TELECOM_Q, [*TELECOM_C, EDITED])))
+    root = _assets([_key(it) for it in full[:3]])
+    (root / "synth-intents-v6").rename(root / "synth-intents-v6.1")
+    from sors.data.paths import asset_path
+    shutil.copytree(asset_path("synth-simple-eval"), root / "synth-simple-eval")
+    try:
+        sample, _, info = _mod.build_data(_args("synth-v6.1", eval="simple", datasets_dir=str(root),
+                                                passes=f"{full[0].goal}=1"))
+    finally:
+        shutil.rmtree(root)
+    assert info["synth_v5_items"] == 3 and info["synth_v6_selection"]["name"] == "synth-intents-v6.1"
+    assert len(sample(3, random.Random(0))) == 3

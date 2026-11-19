@@ -87,9 +87,10 @@ from sors.training.prefetch import validate_data_preparation
 from sors.training.loss import LOSSES
 from sors.training.thermal import ThermalGuard
 
-KNOWN = ("banking77", "boolq", "synth", "synth-menu", "synth-v3", "synth-v5.25", "synth-v5", "synth-v6",
+KNOWN = ("banking77", "boolq", "synth", "synth-menu", "synth-v3", "synth-v5.25", "synth-v5", "synth-v6", "synth-v6.1",
          "massive") + PUBLIC_DATASETS
-V5_FAMILY = ("synth-v5", "synth-v6")  # 同一种绑定格式、同一套抽法; 选了谁, 下面 v5 的那些开关就管谁
+V5_FAMILY = ("synth-v5", "synth-v6", "synth-v6.1")
+SELECTIONS = {"synth-v6": "synth-intents-v6", "synth-v6.1": "synth-intents-v6.1"}  # 名单式数据集 -> 数据仓库里的目录  # 同一种绑定格式、同一套抽法; 选了谁, 下面 v5 的那些开关就管谁
 RETIRED = {"synth-v5.1": "synth-v5.1 was renamed synth-v5.2 through synth-v5.16; use --dataset synth-v5.16",
            "synth-v5.2": "synth-v5.2 was renamed synth-v5.3 when the contrast goal was added, then up to synth-v5.10; "
                          "use --dataset synth-v5.16",
@@ -176,8 +177,9 @@ def parse_datasets(spec: str) -> list[str]:
         raise SystemExit("--dataset: synth-v5.25 and synth-v5 refer to the same dataset; pick one")
     if {"synth", "synth-menu"} <= set(names):
         raise SystemExit("--dataset: synth already includes synth-menu's menu questions; pick one")
-    if set(V5_FAMILY) <= set(names):
-        raise SystemExit("--dataset: synth-v6 is a selection of synth-v5.25's bindings; pick one")
+    if len(set(V5_FAMILY) & set(names)) > 1:
+        raise SystemExit("--dataset: synth-v6 / synth-v6.1 are selections of synth-v5 bindings; pick one of "
+                         f"{list(V5_FAMILY)}")
     return names
 
 
@@ -379,13 +381,14 @@ def build_data(args):
         from sors.data.synth_v5 import (V5Rounds, V5Sampler, V5Strata, V5TypeStrata, drop_categories, load_synth_v5,
                                         parse_mix, parse_passes, parse_type_quota)
 
-        if v5_name == "synth-v6":
-            from sors.data.synth_v6 import NAME as V6_NAME, load_synth_v6
+        if v5_name in SELECTIONS:
+            from sors.data.synth_v6 import load_synth_v6
             from sors.data.paths import asset_path
-            v5 = load_synth_v6(datasets_dir=getattr(args, "datasets_dir", None))
-            with open(asset_path(V6_NAME, getattr(args, "datasets_dir", None)) / "selection.json") as stream:
+            v6_name = SELECTIONS[v5_name]
+            v5 = load_synth_v6(datasets_dir=getattr(args, "datasets_dir", None), name=v6_name)
+            with open(asset_path(v6_name, getattr(args, "datasets_dir", None)) / "selection.json") as stream:
                 sel = json.load(stream)
-            split_info["synth_v6_selection"] = {"source": sel["source"], "bindings": len(sel["bindings"]),
+            split_info["synth_v6_selection"] = {"name": v6_name, "source": sel["source"], "bindings": len(sel["bindings"]),
                                                 "spec": sel["spec"], "source_sha256": sel["source_sha256"]}
         else:
             v5 = load_synth_v5(datasets_dir=getattr(args, "datasets_dir", None))
@@ -934,7 +937,7 @@ def run_tag(args) -> str:
         + (f"-js{args.consistency:g}" if args.consistency > 0 else "") \
         + (f"-cw{args.contrast_weight:g}-cm{args.contrast_margin:g}" if getattr(args, "contrast_weight", 0.0) > 0 else "") \
         + (f"-mask{args.mask_descriptions:g}" if args.mask_descriptions > 0 else "") \
-        + (f"-fallback{0.5 if args.fallback_rate is None else args.fallback_rate:g}" if {"synth-v5", "synth-v5.25", "synth-v6"} & set(args.dataset.split("+")) else "") \
+        + (f"-fallback{0.5 if args.fallback_rate is None else args.fallback_rate:g}" if {"synth-v5", "synth-v5.25", "synth-v6", "synth-v6.1"} & set(args.dataset.split("+")) else "") \
         + (f"-mix{hashlib.sha1(args.mix.encode()).hexdigest()[:6]}" if args.mix else "") \
         + (f"-pass{hashlib.sha1(args.passes.encode()).hexdigest()[:6]}" if args.passes else "") \
         + (f"-cotp{args.cot_passes}" if getattr(args, "cot_passes", None) else "") \

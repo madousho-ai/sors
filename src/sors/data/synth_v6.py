@@ -82,9 +82,10 @@ def build_selection(items: list[V5Item], spec: dict, drop: set[str] = frozenset(
     return [(items[i].domain, items[i].context_id, items[i].question_id) for i in sorted(keep)]
 
 
-def load_synth_v6(data_dir=None, *, datasets_dir=None) -> list[V5Item]:
-    """v6 的训练绑定. v5.25 的文件与 selection.json 记的 sha256 对不上时报 ValueError."""
-    data_dir = pathlib.Path(data_dir) if data_dir is not None else asset_path(NAME, datasets_dir)
+def load_synth_v6(data_dir=None, *, datasets_dir=None, name: str = NAME) -> list[V5Item]:
+    """一份名单的训练绑定 (name: 数据仓库里的目录名, v6 或 v6.1 ...). 来源目录的文件与 selection.json 记的 sha256
+    对不上时报 ValueError."""
+    data_dir = pathlib.Path(data_dir) if data_dir is not None else asset_path(name, datasets_dir)
     sel = json.loads((data_dir / "selection.json").read_text(encoding="utf-8"))
     src = data_dir.parent / sel["source"]
     got = source_sha256(src)

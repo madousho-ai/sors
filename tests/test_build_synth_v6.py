@@ -67,3 +67,17 @@ def test_a_drop_reference_that_does_not_exist_is_an_error():
             build.main(["--datasets-dir", str(root)])
     finally:
         shutil.rmtree(root)
+
+
+def test_name_picks_another_selection_directory():
+    root = _root()
+    try:
+        (root / "synth-intents-v6.1").mkdir()
+        for f in ("spec.json", "drop.json"):
+            (root / "synth-intents-v6.1" / f).write_text((root / "synth-intents-v6" / f).read_text())
+        assert build.main(["--datasets-dir", str(root), "--name", "synth-intents-v6.1"]) == 0
+        assert (root / "synth-intents-v6.1" / "selection.json").exists()
+        assert not (root / "synth-intents-v6" / "selection.json").exists()
+        assert len(load_synth_v6(datasets_dir=root, name="synth-intents-v6.1")) > 0
+    finally:
+        shutil.rmtree(root)
