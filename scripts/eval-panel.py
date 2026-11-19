@@ -72,7 +72,13 @@ def cmd_export(args) -> None:
         sets["boolq"] = _first_by_hash(items_from_labeled("boolq", load_boolq()[1]), args.boolq)
     for spec in args.suite:
         name, path = _named(spec, "--suite")
-        sets[name] = [item_from_suite_row(name, r) for r in _read_jsonl(path)]
+        path, _, bench = path.partition("#")
+        rows = _read_jsonl(path)
+        if bench:  # 只留一个基准的全部题; 这种整套导出把「都不是」那类题在 family 里分开标
+            rows = [r for r in rows if r["_evaluation"]["dataset"] == bench]
+            if not rows:
+                raise SystemExit(f"--suite {spec}: no rows of benchmark {bench!r}")
+        sets[name] = [item_from_suite_row(name, r, mark_out_of_scope=bool(bench)) for r in rows]
     if not sets:
         raise SystemExit("nothing to export: give --task, --simple, --massive, --boolq or --suite")
     out = pathlib.Path(args.out)
@@ -126,21 +132,23 @@ def _fmt(v) -> str:
     return f"{100 * v:.1f}" if v is not None else "-"
 
 
-def _print_table(paths: list[pathlib.Path]) -> None:
-    """两张表: 准确率 (top1 与各题型的 metric, 百分数) 和校准 (ECE、Brier、NLL、平均置信度, noul 决断率与决断题正确率)."""
-    tables = [summarize(load_results(p)) for p in paths]
+def _print_table(paths: list[pathlib.Path], by_family: bool = False) -> None:
+    """两张表: 准确率 (top1 与各题型的 metric, 百分数) 和校准 (ECE、Brier、NLL、平均置信度, noul 决断率与决断题正确率).
+    by_family: 每个 set 按 family 分行."""
+    tables = [summarize(load_results(p), by_family=by_family) for p in paths]
+    w = 36 if by_family else 20
     names = list(dict.fromkeys(n for t in tables for n in t))
     views = [("accuracy (%)", ("top1", "choice", "noul", "score"), _fmt),
              ("calibration", ("ece", "brier", "nll", "conf", "noul_decisive", "noul_decisive_acc"), _fmt3)]
     for title, cols, fmt in views:
         print(f"\n[{title}]")
-        print(f"{'set':20}{'model':24}{'n':>6}{'err':>5}" + "".join(f"{c[:10]:>11}" for c in cols))
+        print(f"{'set':{w}}{'model':24}{'n':>6}{'err':>5}" + "".join(f"{c[:10]:>11}" for c in cols))
         for name in names:
             for p, t in zip(paths, tables):
                 row = t.get(name)
                 if row is None:
                     continue
-                print(f"{name:20}{p.stem[:23]:24}{row['n']:6}{row['errors']:5}" + "".join(f"{fmt(row.get(c)):>11}" for c in cols))
+                print(f"{name:{w}}{p.stem[:23]:24}{row['n']:6}{row['errors']:5}" + "".join(f"{fmt(row.get(c)):>11}" for c in cols))
 
 
 def _fmt3(v) -> str:
@@ -148,7 +156,7 @@ def _fmt3(v) -> str:
 
 
 def cmd_report(args) -> None:
-    _print_table([pathlib.Path(p) for p in args.results])
+    _print_table([pathlib.Path(p) for p in args.results], by_family=args.by_family)
 
 
 def main(argv=None) -> None:
@@ -160,7 +168,8 @@ def main(argv=None) -> None:
     ex.add_argument("--simple", help="synth-simple-eval 的 jsonl")
     ex.add_argument("--massive", type=int, default=0, help="MASSIVE test 取几条 (0 = 不要)")
     ex.add_argument("--boolq", type=int, default=0, help="BoolQ validation 取几条 (0 = 不要)")
-    ex.add_argument("--suite", action="append", default=[], help="NAME=PATH, Decision Index 题集的行文件 (.jsonl 或 .jsonl.gz)")
+    ex.add_argument("--suite", action="append", default=[], help="NAME=PATH[#BENCHMARK], Decision Index 题集的行文件 (.jsonl 或 .jsonl.gz); "
+                         "给了 #BENCHMARK 就只留这个基准的全部题, family 按标准答案是不是「out of scope」分开标")
     ex.set_defaults(func=cmd_export)
     ru = sub.add_parser("run", help="对一个服务打分")
     ru.add_argument("--panel", required=True)
@@ -174,6 +183,7 @@ def main(argv=None) -> None:
     ru.set_defaults(func=cmd_run)
     rp = sub.add_parser("report", help="出表, 几个结果文件并排")
     rp.add_argument("results", nargs="+")
+    rp.add_argument("--by-family", action="store_true", help="每个评估集按 family 分行 (Decision Index 的基准、CLINC 的 in-scope / out-of-scope)")
     rp.set_defaults(func=cmd_report)
     args = ap.parse_args(argv)
     args.func(args)

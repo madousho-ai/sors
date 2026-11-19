@@ -76,10 +76,20 @@ def items_from_labeled(set_name: str, ls: LabeledSet, instructions: str | None =
     return out
 
 
-def item_from_suite_row(set_name: str, row: dict) -> dict:
-    """Decision Index 公开题集的一行 (state, questions, gold, _evaluation): 一条请求可以有多道题, 全部保留."""
+OUT_OF_SCOPE = "out of scope"
+
+
+def item_from_suite_row(set_name: str, row: dict, mark_out_of_scope: bool = False) -> dict:
+    """Decision Index 公开题集的一行 (state, questions, gold, _evaluation): 一条请求可以有多道题, 全部保留.
+    mark_out_of_scope: family 后面加 /out-of-scope 或 /in-scope, 看标准答案那个选项的说明是不是以 "out of scope" 开头
+    (CLINC150+OOS 的「都不是」选项), 好在报表里把两种题分开."""
     ev = row["_evaluation"]
-    return _item(set_name, ev["run_id"], ev["dataset"], row["state"], row["questions"], dict(row["gold"]))
+    family = ev["dataset"]
+    if mark_out_of_scope:
+        oos = any(q.get("type") == "choice" and str((q.get("criteria") or {}).get(row["gold"].get(qid), "")).lower()
+                  .startswith(OUT_OF_SCOPE) for qid, q in row["questions"].items())
+        family = f"{family}/{'out-of-scope' if oos else 'in-scope'}"
+    return _item(set_name, ev["run_id"], family, row["state"], row["questions"], dict(row["gold"]))
 
 
 def _dist_stats(probs: dict, gold) -> dict:
@@ -112,12 +122,13 @@ def score_question(qtype: str, k: int, answer: dict, gold) -> dict:
             **_dist_stats(probs, int(gold))}
 
 
-def summarize(results: list[dict]) -> dict[str, dict]:
-    """结果行 (每行一条请求: scores 或 error) 按 set 汇总: n 条请求, errors, top1, 每种题型的 metric."""
+def summarize(results: list[dict], by_family: bool = False) -> dict[str, dict]:
+    """结果行 (每行一条请求: scores 或 error) 按 set 汇总: n 条请求, errors, top1, 每种题型的 metric.
+    by_family: 按 set/family 分开汇总."""
     acc = collections.defaultdict(lambda: {"n": 0, "errors": 0, "top1": [], "choice": [], "chance": [], "noul": [], "score": [],
                                            "conf": [], "conf_ok": [], "nll": [], "brier": [], "p_yes": []})
     for r in results:
-        s = acc[r["set"]]
+        s = acc[f"{r['set']}/{r.get('family')}" if by_family else r["set"]]
         s["n"] += 1
         if "error" in r:
             s["errors"] += 1

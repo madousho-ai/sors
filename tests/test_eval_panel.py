@@ -212,3 +212,25 @@ def test_summarize_reports_calibration_and_the_noul_decision_rate():
     # ECE: 10 个等宽置信度分箱 (sors.evaluation.metrics.ece), |箱内正确率 - 箱内平均置信度| 按题数加权;
     # 0.95 与 0.9 同在 0.9..1.0 箱: 正确率 0.5, 平均置信度 0.925
     assert out["ece"] == pytest.approx((2 * abs(.5 - .925) + abs(1 - .6) + abs(1 - .7)) / 4)
+
+
+def _clinc_row(i, gold):
+    crit = {"option_0": "alarm", "option_1": "out of scope: none of the listed intents", "option_2": "no"}
+    return {"state": {}, "questions": {"q1": {"type": "choice", "instructions": "x", "criteria": crit}},
+            "gold": {"q1": gold}, "_evaluation": {"run_id": f"5:CLINC150+OOS:{i}", "dataset": "CLINC150+OOS"}}
+
+
+def test_a_row_whose_gold_is_the_out_of_scope_option_can_be_marked_in_its_family():
+    marked = item_from_suite_row("clinc", _clinc_row(0, "option_1"), mark_out_of_scope=True)
+    plain = item_from_suite_row("clinc", _clinc_row(1, "option_0"), mark_out_of_scope=True)
+    assert marked["family"] == "CLINC150+OOS/out-of-scope" and plain["family"] == "CLINC150+OOS/in-scope"
+    assert item_from_suite_row("dindex", _clinc_row(0, "option_1"))["family"] == "CLINC150+OOS"
+
+
+def test_summarize_can_split_a_set_by_family():
+    rows = [{"set": "s", "family": "a", "scores": {"q": {"type": "choice", "top1": True, "metric": 1.0, "chance": .5}}},
+            {"set": "s", "family": "b", "scores": {"q": {"type": "choice", "top1": False, "metric": 0.0, "chance": .5}}},
+            {"set": "s", "family": "b", "scores": {"q": {"type": "choice", "top1": True, "metric": 1.0, "chance": .5}}}]
+    out = summarize(rows, by_family=True)
+    assert set(out) == {"s/a", "s/b"} and out["s/a"]["top1"] == 1.0 and out["s/b"]["top1"] == 0.5
+    assert set(summarize(rows)) == {"s"}

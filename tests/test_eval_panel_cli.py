@@ -73,3 +73,28 @@ def test_export_run_report_against_a_local_server(tmp_path, capsys):
     assert line.split()[2:] == ["3", "0", "100.0", "100.0", "100.0", "100.0"]
     calib = [x for x in table.splitlines() if x.startswith("mini")][1].split()
     assert calib[-2:] == ["1.000", "1.000"]  # 唯一一道 noul P(yes)=0.1、标准答案 no: 决断且答对
+
+
+def test_a_suite_can_keep_one_benchmark_and_the_report_can_split_it_by_family(tmp_path, capsys):
+    import gzip
+    rows = []
+    for i, (bench, gold) in enumerate([("CLINC150+OOS", "o1"), ("CLINC150+OOS", "o0"), ("MMLU", "o0")]):
+        rows.append({"state": {}, "questions": {"q": {"type": "choice", "instructions": "?",
+                                                      "criteria": {"o0": "alarm", "o1": "out of scope: none of the listed intents"}}},
+                     "gold": {"q": gold}, "_evaluation": {"run_id": f"r{i}", "dataset": bench}})
+    src = tmp_path / "rows.jsonl.gz"
+    with gzip.open(src, "wt") as f:
+        f.writelines(json.dumps(r) + "\n" for r in rows)
+    panel = tmp_path / "panel"
+    cli.main(["export", "--out", str(panel), "--suite", f"clinc={src}#CLINC150+OOS"])
+    items = [json.loads(l) for l in (panel / "clinc.jsonl").read_text().splitlines()]
+    assert [it["family"] for it in items] == ["CLINC150+OOS/out-of-scope", "CLINC150+OOS/in-scope"]
+    res = tmp_path / "res.jsonl"
+    res.write_text("".join(json.dumps({"event": "done", "set": "clinc", "id": it["id"], "family": it["family"],
+                                       "scores": {"q": {"type": "choice", "top1": it["gold"]["q"] == "o0",
+                                                        "metric": float(it["gold"]["q"] == "o0"), "chance": .5}}}) + "\n"
+                           for it in items))
+    capsys.readouterr()
+    cli.main(["report", "--by-family", str(res)])
+    out = capsys.readouterr().out
+    assert "clinc/CLINC150+OOS/out-of-scope" in out and "clinc/CLINC150+OOS/in-scope" in out
