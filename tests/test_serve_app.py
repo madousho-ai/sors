@@ -121,6 +121,14 @@ def test_models_lists_the_served_model():
     assert r.json() == {"models": [{"name": NAME, "description": "a test checkpoint", "release_date": "2026-09-26"}]}
 
 
+def test_health_answers_ok_without_a_key_and_without_running_the_model():
+    """负载均衡与容器健康检查拿不到 key; 引擎在建应用前已加载完, 进程能回话就是可用."""
+    e = FakeEngine()
+    r = TestClient(create_app(e, NAME, api_key="s3cret")).get("/health")
+    assert r.status_code == 200 and r.json() == {"status": "ok"}, r.text
+    assert e.calls == []
+
+
 def test_api_documentation_identifies_the_service_as_sors():
     r = _client().get("/openapi.json")
     assert r.status_code == 200

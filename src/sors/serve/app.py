@@ -1,7 +1,8 @@
-"""FastAPI 应用: TypeSafe System One API 的两个端点.
+"""FastAPI 应用: TypeSafe System One API 的两个端点, 外加一个健康检查.
 
   POST /v1/systemone   {state, model, questions, assets?} -> {model, answers, usage}
   GET  /v1/models      {models: [{name, description, release_date}]}
+  GET  /health         {status: "ok"}, 不要 key, 不在 System One 规范里
 引擎只要有 evaluate(state, questions, images) -> serve.engine.Evaluation; 测试里换成假的.
 assets 是请求里的图片 (TypeSafe 的 images 规范), 由 serve.assets 换进 state 再交给引擎: 不合规 400, 超限 413,
 与官方相同; 引用串写在问题里是 422 on questions (这个服务只在 state 里读图). TypeSafe-Danger-Zone-Images 头不查.
@@ -172,6 +173,10 @@ def create_app(engine, model_name: str, api_key: str | None = None, description:
     @app.get("/v1/models", dependencies=[Depends(authorized)])
     def models() -> dict:
         return {"models": [{"name": model_name, "description": description, "release_date": release_date}]}
+
+    @app.get("/health")  # 不要 key: 给负载均衡与容器健康检查用; 引擎在建应用前已加载完, 能回话就是可用
+    def health() -> dict:
+        return {"status": "ok"}
 
     if demo_dir is not None:
         @app.post("/demo/prompts", dependencies=[Depends(authorized)])  # 先于下面的挂载注册, 否则被静态目录拦住
