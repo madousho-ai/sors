@@ -3,7 +3,8 @@
 SORS training, serving, dataset adapters and sampling live in this repository. Authored
 datasets, validation schemas and authoring tools live in the separate
 `decidophobia-dataset` repository. Its root directly contains
-`synth-intents-v2.5/`, `synth-intents-v3/`, `synth-intents-v5.25/`, `synth-intents-v6/`,
+`synth-intents-v2.5/`, `synth-intents-v3/`, `synth-intents-v5.25/`, `synth-intents-v5.27/`, `synth-intents-v6/`,
+`synth-intents-v6.1/`, `synth-intents-v6.2/`,
 `synth-simple-eval/`, `label-descriptions/` and `public-decisions/`.
 
 ## Select a checkout
@@ -117,6 +118,14 @@ bindings per family class for per-class evaluation. Rebuild or check it with
 `scripts/build-synth-v6.py --datasets-dir ../decidophobia-dataset [--check]`. The v6 model was trained one
 pass from `Qwen/Qwen3.5-2B-Base`: `--dataset synth-v6 --passes breadth=1 --lr-lora 5e-6`, the other settings
 as v83 (batch 72, scorer readout); 845 steps.
+`synth-intents-v6.1` is v6 plus 8,000 choice bindings with 30 or more options, taken by a spec `extra` rule
+from material groups no class took (64,990 bindings of v5.25; `--dataset synth-v6.1`, 963 steps).
+`synth-intents-v6.2` (data README `synth-intents-v6.2/README.md`) is v6.1 plus every binding of the
+`fact_check` domain of `synth-intents-v5.27`: 6,694 program-written yes/no questions on single checkable facts
+in e-mails, ops records and orders. An `extra` rule that names a `domain` takes that whole domain; v5.27 is
+v5.25 plus that domain, and its schema keeps e-mail addresses and links verbatim there. `--dataset synth-v6.2`,
+71,684 bindings, 1,056 steps with the v6 settings. The selection names, built with `--name synth-intents-v6.1` or
+`--name synth-intents-v6.2`, cannot be combined with each other or with `synth-v5`.
 `--dataset synth-v5.1` through `synth-v5.24` are rejected with a pointer to the new name; `synth-v5`
 remains an alias of the current data. Complete states saved on older data fail the
 resume fingerprint check against v5.25. A `--mix` written for v5.2 must add a
