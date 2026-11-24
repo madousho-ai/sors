@@ -181,3 +181,34 @@ def test_synth_v6_1_is_its_own_selector_and_reads_its_own_directory():
         shutil.rmtree(root)
     assert info["synth_v5_items"] == 3 and info["synth_v6_selection"]["name"] == "synth-intents-v6.1"
     assert len(sample(3, random.Random(0))) == 3
+
+
+# ---- extra: 整个领域加入 (v6.2 的 fact_check)
+
+def _domain_items():
+    from sors.data.synth_v5 import V5Item
+    base = _long_items()
+    new = [V5Item(domain="fact_check", context_id=f"fact_check_xatm/m{m:05d}", question_id=f"q{j}", kind="k", goal="breadth",
+                  label="", texts=["t"], asks=["a"], rows=["no", "yes"], bare=None, qtype="bool", target=None, gold=0)
+           for m in range(30) for j in range(2)]
+    return base + new
+
+
+def test_a_domain_rule_adds_every_binding_of_that_domain_and_leaves_the_rest_unchanged():
+    items = _domain_items()
+    lm = {"name": "longmenu", "min_options": 30, "eval_n": 6, "n": 15, "salt": "lm:"}
+    base = {"classes": {"base": ["base"]}, "n": {"base": 20}, "eval_n": 10, "salt": "t:", "extra": [lm]}
+    before = build_selection(items, base)
+    after = build_selection(items, dict(base, extra=[lm, {"name": "fact_check", "domain": "fact_check"}]))
+    added = [k for k in after if k not in set(before)]
+    assert set(before) <= set(after)
+    assert added == [(it.domain, it.context_id, it.question_id) for it in items if it.domain == "fact_check"]
+
+
+def test_a_domain_rule_skips_dropped_materials():
+    items = _domain_items()
+    spec = {"classes": {"base": ["base"]}, "n": {"base": 20}, "eval_n": 10, "salt": "t:",
+            "extra": [{"name": "fact_check", "domain": "fact_check"}]}
+    keys = build_selection(items, spec, drop={"fact_check_xatm/m00003"})
+    assert sum(k[0] == "fact_check" for k in keys) == 58
+    assert not any(c == "fact_check_xatm/m00003" for _, c, _ in keys)

@@ -68,9 +68,15 @@ def _extra(items: list[V5Item], rest: list[list[int]], rule: dict) -> list[int]:
     return [i for g in cand[k:] for i in g if long(i)][:rule["n"]]
 
 
+def _whole_domain(items: list[V5Item], rule: dict, drop: set[str]) -> list[int]:
+    """一条整领域规则 (spec 的 extra 里写了 domain, v6.2 起): 这个领域的全部绑定, drop 里的材料除外. 留出题另有一份,
+    不在这个领域里留."""
+    return [i for i, it in enumerate(items) if it.domain == rule["domain"] and it.context_id not in drop]
+
+
 def build_selection(items: list[V5Item], spec: dict, drop: set[str] = frozenset()) -> list[tuple[str, str, str]]:
     """按 spec 生成名单: 每类先按材料组留出 eval_n 道评测题, 再按固定顺序取够 n 道; drop 里的材料连同它的改动材料去掉.
-    spec 的 extra (可选, v6.1 起): 加量规则的列表, 见 _extra; 名单按原顺序排."""
+    spec 的 extra (可选, v6.1 起): 加量规则的列表, 写了 domain 的见 _whole_domain, 其余见 _extra; 名单按原顺序排."""
     split = ladder_split(items, spec["classes"], eval_n=spec["eval_n"], drop=set(drop), salt=spec["salt"])
     if not spec.get("extra"):
         pool, _ = ladder_pool(split, spec["n"])
@@ -78,7 +84,7 @@ def build_selection(items: list[V5Item], spec: dict, drop: set[str] = frozenset(
     taken, rest = _taken_and_rest(split, spec["n"])
     keep = set(taken)
     for rule in spec["extra"]:
-        keep |= set(_extra(items, rest, rule))
+        keep |= set(_whole_domain(items, rule, set(drop)) if "domain" in rule else _extra(items, rest, rule))
     return [(items[i].domain, items[i].context_id, items[i].question_id) for i in sorted(keep)]
 
 
