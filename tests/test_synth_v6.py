@@ -212,3 +212,25 @@ def test_a_domain_rule_skips_dropped_materials():
     keys = build_selection(items, spec, drop={"fact_check_xatm/m00003"})
     assert sum(k[0] == "fact_check" for k in keys) == 58
     assert not any(c == "fact_check_xatm/m00003" for _, c, _ in keys)
+
+
+def test_synth_v6_2_is_its_own_selector_and_reads_its_own_directory():
+    import random
+    from test_train_cli import _args, _mod
+    assert _mod.parse_datasets("synth-v6.2") == ["synth-v6.2"]
+    for other in ("synth-v6", "synth-v6.1", "synth-v5"):
+        with pytest.raises(SystemExit):
+            _mod.parse_datasets(f"synth-v6.2+{other}")
+    full = load_synth_v5(_data(telecom=(TELECOM_Q, [*TELECOM_C, EDITED])))
+    root = _assets([_key(it) for it in full[:3]])
+    (root / "synth-intents-v6").rename(root / "synth-intents-v6.2")
+    from sors.data.paths import asset_path
+    shutil.copytree(asset_path("synth-simple-eval"), root / "synth-simple-eval")
+    try:
+        sample, _, info = _mod.build_data(_args("synth-v6.2", eval="simple", datasets_dir=str(root),
+                                                passes=f"{full[0].goal}=1"))
+    finally:
+        shutil.rmtree(root)
+    assert info["synth_v5_items"] == 3 and info["synth_v6_selection"]["name"] == "synth-intents-v6.2"
+    assert len(sample(3, random.Random(0))) == 3
+    assert "-fallback0.5" in _mod.run_tag(_mod.build_parser().parse_args(["--dataset", "synth-v6.2"]))

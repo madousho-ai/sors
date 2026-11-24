@@ -25,6 +25,9 @@
   synth-v6    外部资产 synth-intents-v6: v5.25 里按数据家族挑出的 56,990 条绑定 (selection.json 逐条列出, 记着
               v5.25 每个文件的 sha256, 对不上就报错). 抽法与 synth-v5.25 相同 (--passes、--mix、--fallback-rate ...);
               v6 的模型用 --passes breadth=1 训一轮、--lr-lora 5e-6. 不与 synth-v5 / synth-v5.25 并用
+  synth-v6.1 / synth-v6.2
+              同样的名单式资产 synth-intents-v6.1 (v6 + 8,000 道长菜单) 与 synth-intents-v6.2 (v6.1 + fact_check 领域
+              6,694 道单项事实题, 来源 v5.27); 几个名单式数据集互不并用
   massive     MASSIVE 的 train 分区, 60 个语音助手意图
   contractnli / maud / legalbench / sharc / conditionalqa / mind2web / toolace / xlam / quality / reclor / logiqa2
               官方决策子任务，从 --public-manifest 声明的本地 train 文件读取；全量菜单、硬标签，
@@ -88,9 +91,9 @@ from sors.training.loss import LOSSES
 from sors.training.thermal import ThermalGuard
 
 KNOWN = ("banking77", "boolq", "synth", "synth-menu", "synth-v3", "synth-v5.25", "synth-v5", "synth-v6", "synth-v6.1",
-         "massive") + PUBLIC_DATASETS
-V5_FAMILY = ("synth-v5", "synth-v6", "synth-v6.1")
-SELECTIONS = {"synth-v6": "synth-intents-v6", "synth-v6.1": "synth-intents-v6.1"}  # 名单式数据集 -> 数据仓库里的目录  # 同一种绑定格式、同一套抽法; 选了谁, 下面 v5 的那些开关就管谁
+         "synth-v6.2", "massive") + PUBLIC_DATASETS
+V5_FAMILY = ("synth-v5", "synth-v6", "synth-v6.1", "synth-v6.2")
+SELECTIONS = {"synth-v6": "synth-intents-v6", "synth-v6.1": "synth-intents-v6.1", "synth-v6.2": "synth-intents-v6.2"}  # 名单式数据集 -> 数据仓库里的目录  # 同一种绑定格式、同一套抽法; 选了谁, 下面 v5 的那些开关就管谁
 RETIRED = {"synth-v5.1": "synth-v5.1 was renamed synth-v5.2 through synth-v5.16; use --dataset synth-v5.16",
            "synth-v5.2": "synth-v5.2 was renamed synth-v5.3 when the contrast goal was added, then up to synth-v5.10; "
                          "use --dataset synth-v5.16",
@@ -178,7 +181,7 @@ def parse_datasets(spec: str) -> list[str]:
     if {"synth", "synth-menu"} <= set(names):
         raise SystemExit("--dataset: synth already includes synth-menu's menu questions; pick one")
     if len(set(V5_FAMILY) & set(names)) > 1:
-        raise SystemExit("--dataset: synth-v6 / synth-v6.1 are selections of synth-v5 bindings; pick one of "
+        raise SystemExit("--dataset: synth-v6 / synth-v6.1 / synth-v6.2 are selections of synth-v5 bindings; pick one of "
                          f"{list(V5_FAMILY)}")
     return names
 
@@ -937,7 +940,7 @@ def run_tag(args) -> str:
         + (f"-js{args.consistency:g}" if args.consistency > 0 else "") \
         + (f"-cw{args.contrast_weight:g}-cm{args.contrast_margin:g}" if getattr(args, "contrast_weight", 0.0) > 0 else "") \
         + (f"-mask{args.mask_descriptions:g}" if args.mask_descriptions > 0 else "") \
-        + (f"-fallback{0.5 if args.fallback_rate is None else args.fallback_rate:g}" if {"synth-v5", "synth-v5.25", "synth-v6", "synth-v6.1"} & set(args.dataset.split("+")) else "") \
+        + (f"-fallback{0.5 if args.fallback_rate is None else args.fallback_rate:g}" if {"synth-v5", "synth-v5.25", *SELECTIONS} & set(args.dataset.split("+")) else "") \
         + (f"-mix{hashlib.sha1(args.mix.encode()).hexdigest()[:6]}" if args.mix else "") \
         + (f"-pass{hashlib.sha1(args.passes.encode()).hexdigest()[:6]}" if args.passes else "") \
         + (f"-cotp{args.cot_passes}" if getattr(args, "cot_passes", None) else "") \
