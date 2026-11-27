@@ -67,6 +67,7 @@ class TrainConfig:
     distill_fade: tuple[float, float] | None = None  # 逐步内化 (distill.trace_keep): 老师读的计算过程从右往左删的起止 (总步数比例)
     latent_curriculum: tuple[float, float] | None = None  # 隐式推理课程 (training.latent_curriculum) 的起止 (总步数比例); None = 不用
     latent_lm_weight: float = 1.0  # 隐式推理课程里还没换掉的计算过程文字的下一个词损失权重
+    null_prior: float = 0.0  # 空输入先验项 (training.null_prior) 的权重; 0 = 不算, 批里也不带 null_ 张量
     eval_every: int = 100
     initial_eval: bool = True  # 开训前 (step 0) 先评一次; False 跳过. steps == 0 (只评估) 时照评
     save_every: int = 0  # 每隔几步交一次存档给 train() 的 on_checkpoint, 最后一步除外 (调用方另存); 0 = 途中不存
@@ -427,6 +428,25 @@ def backward_groups(m, cfg: TrainConfig, exs: list[MenuExample], b: dict, d_ids:
     return ce_sum, js_sum if paired else None, hits_sum, n_sum, margin_sum, emd_mean
 
 
+def null_prior_backward(m, cfg: TrainConfig, null: dict) -> float:
+    """空输入先验项那一遍 (training.null_prior): null 是批里取出来的空输入菜单 (键已去掉 null_ 前缀).
+    按 token 预算分组, 每组立即反传 cfg.null_prior · 本组份额 · loss, 梯度与决策项累加在同一次更新里.
+    返回整批菜单的平均损失 (乘权重之前)."""
+    from sors.training.null_prior import null_prior_loss
+
+    costs, counted = null.pop("costs").tolist(), null.pop("rows")
+    plan = planned_groups(cfg, costs, null) or [(torch.arange(len(costs), device=counted.device), None)]
+    parts = []
+    for rows, width in plan:
+        logits = decision_logits(m, select_batch(null, rows, width))
+        loss = null_prior_loss(logits, null["slot_ids"][rows], counted[rows])
+        share = len(rows) / len(costs)
+        (cfg.null_prior * share * loss).backward()
+        parts.append(share * loss.detach())
+        del logits, loss
+    return float(torch.stack(parts).sum().cpu())
+
+
 # 每个分支额外按几个 token 计. DeltaNet 每段至少一个 64-token 块, 每块一份递归状态 (16 头 x 128 x 128),
 # 约合 128 个 token 的隐藏状态; 但梯度检查点下状态只在重算的那一层里短暂存在, 而 token 预算管的是 24 层
 # 都要留下的层输入, 所以按 128 / 24 摊薄, 取 8. 取 128 时一步被切成 15 组 (minimal 5 组), 慢了约 3 倍.
@@ -474,8 +494,8 @@ def batch_costs(batch: dict, architecture: str, state_tokens: int = BRANCH_STATE
 def _prepare_batch(spec: tuple, sample, tokenizer):
     """后台准备一批. 模块级函数配 functools.partial, 子进程才拿得到."""
     d_ids, k_max, layout, max_length, type_marker, context_marker, architecture, *rest = spec
-    cot_weight, paired, packed, distill, marker, state_tokens, latent_steps = \
-        (list(rest) + [0.0, False, False, False, False, BRANCH_STATE_TOKENS, 0][len(rest):])[:7]
+    cot_weight, paired, packed, distill, marker, state_tokens, latent_steps, null_prior = \
+        (list(rest) + [0.0, False, False, False, False, BRANCH_STATE_TOKENS, 0, False][len(rest):])[:8]
     examples, after_sampling = sample
     # 打包前向只读前缀与选项续写; 逐选项完整分支不必准备、序列化、拷进显存
     batch = collate(examples, tokenizer, d_ids, k_max, layout, max_length, type_marker, context_marker,
@@ -485,7 +505,16 @@ def _prepare_batch(spec: tuple, sample, tokenizer):
         batch.update(cot_batch(examples, tokenizer, d_ids, layout, max_length, type_marker, context_marker,
                                paired=paired, architecture=architecture))
     # 每行真实长度在这里算成 CPU 整数, 训练线程按 token 预算分组时不必读设备
-    return batch, examples, after_sampling, batch_costs(batch, architecture, state_tokens, latent_steps)
+    costs = batch_costs(batch, architecture, state_tokens, latent_steps)
+    if null_prior:  # 空输入先验项的菜单也在后台准备 (training.null_prior), 键带 null_ 前缀, 训练线程用之前取走
+        from sors.training.null_prior import null_prior_batch
+        null = null_prior_batch(examples, tokenizer, d_ids, k_max, layout, max_length, type_marker, context_marker,
+                                architecture, option_branches=not packed)
+        if null:
+            plain = {k.removeprefix("null_"): v for k, v in null.items()}
+            null["null_costs"] = torch.tensor(batch_costs(plain, architecture, state_tokens))
+            batch.update(null)
+    return batch, examples, after_sampling, costs
 
 
 def train(
@@ -521,6 +550,7 @@ def train(
       train/cot_rest_loss           同上, 其余 token; 两项都按 token 平均, 只进日志
       train/latent_lm               cfg.latent_curriculum 时, 还没换成隐式位置的计算过程文字的下一个词损失 (按 token 平均, 乘权重之前)
       train/latent_stage            同上, 当前课程阶段 (0 = 计算过程全是文字, latent_steps = 全是隐式位置)
+      train/null_prior              cfg.null_prior > 0 时, 空输入菜单各行分数离均匀的 KL (training.null_prior, 乘权重之前)
       consistency/<set>/<metric>    每个评估点, 探针子集上的 accuracy / agree / js
       eval/<set>/<metric>           最后一步, 全量评估集的正确率那一套 (与旧 run 的同名标量同一个量)
       consistency_full/<set>/<metric>  最后一步, 全量评估集的一致性
@@ -721,13 +751,17 @@ def train(
     running_mass = [0.0, 0]  # 每个日志窗口里 -log(P(D1)+P(D2)) 之和与步数
     running_branch = [0.0, 0]  # 每个日志窗口里逐分支 D1/D2 交叉熵之和与步数
     running_latlm = [0.0, 0]  # 每个日志窗口里隐式推理课程文字损失 (按 token 平均) 之和与步数
+    if cfg.null_prior < 0 or (cfg.null_prior > 0 and (architecture["kind"] != "candidate" or readout != "scorer")):
+        raise ValueError("null_prior is a weight >= 0 and needs the candidate architecture with the scorer readout")
+    running_null = [0.0, 0]  # 每个日志窗口里空输入先验项 (乘权重之前) 之和与步数
     prepare = functools.partial(_prepare_batch, (list(d_ids), cfg.k_max, cfg.layout, cfg.max_length,
                                                  cfg.type_marker, cfg.context_marker, architecture["kind"],
                                                  cfg.cot_weight, cfg.consistency > 0,
                                                  architecture["kind"] == "candidate" and cfg.candidate_prefix_cache == "packed",
                                                  cfg.distill_weight > 0, token_readout,
                                                  branch_state_tokens(_backbone_config(m)),
-                                                 getattr(getattr(m, "decision_config", None), "latent_steps", 0)))
+                                                 getattr(getattr(m, "decision_config", None), "latent_steps", 0),
+                                                 cfg.null_prior > 0))
 
     def capture_state(step):
         # callback 必须在返回前复制/写盘；这些张量直接引用当前训练状态。
@@ -754,6 +788,7 @@ def train(
                 b, exs, consumed_rng, lengths = next(batches)
                 data_wait += time.perf_counter() - waited
                 cot = {k: b.pop(k) for k in [k for k in b if k.startswith("cot_")]}  # 决策分组按行切批, 不能带着它
+                null = {k.removeprefix("null_"): b.pop(k) for k in [k for k in b if k.startswith("null_")]}
                 opt.zero_grad(set_to_none=True)
                 if cfg.accumulate_gradients:
                     distill_stats.pop("token_mass", None)
@@ -803,6 +838,8 @@ def train(
                         cot_tokens[part][0] += total
                         cot_tokens[part][1] += count
                     del cot_loss
+                if null:  # 空输入菜单那一遍同样单独反传, 梯度累加在同一次更新里
+                    running_null = [running_null[0] + null_prior_backward(m, cfg, null), running_null[1] + 1]
                 master.pull_grads()
                 grad_norm = clip_gradients([p for g in opt.param_groups for p in g["params"]], cfg.max_grad_norm)
                 running_gn, running_gn_n = running_gn + grad_norm, running_gn_n + 1
@@ -841,6 +878,7 @@ def train(
                              if running_distill[3] else "")
                           + (f"  d1d2 {running_mass[0] / running_mass[1]:.4f}" if running_mass[1] else "")
                           + (f"  latlm {running_latlm[0] / running_latlm[1]:.4f}" if running_latlm[1] else "")
+                          + (f"  nullkl {running_null[0] / running_null[1]:.4f}" if running_null[1] else "")
                           + (f"  branch {running_branch[0] / running_branch[1]:.4f}" if running_branch[1] else "")
                           + "".join(f"  cot_{k} {v[0] / v[1]:.4f}" for k, v in cot_tokens.items() if v[1])
                           + f"  {time.time() - t0:.0f}s" + (f"  tctl {t:.0f}°C" if t is not None else ""), flush=True)
@@ -874,6 +912,8 @@ def train(
                             writer.add_scalar("train/token_mass", running_mass[0] / running_mass[1], step)
                         if running_latlm[1]:
                             writer.add_scalar("train/latent_lm", running_latlm[0] / running_latlm[1], step)
+                        if running_null[1]:
+                            writer.add_scalar("train/null_prior", running_null[0] / running_null[1], step)
                         if cfg.latent_curriculum is not None:
                             from sors.training.latent_curriculum import latent_stage
                             writer.add_scalar("train/latent_stage", latent_stage(
@@ -905,6 +945,7 @@ def train(
                     running_distill = [0.0, 0.0, 0, 0, 0]
                     running_mass = [0.0, 0]
                     running_latlm = [0.0, 0]
+                    running_null = [0.0, 0]
                     running_branch = [0.0, 0]
                     running_gn, running_gn_n = 0.0, 0
                     cot_tokens = {"key": [0.0, 0], "rest": [0.0, 0]}

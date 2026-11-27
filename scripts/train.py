@@ -600,6 +600,9 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--token-mass-weight", type=float, default=0.0,
                     help="token 读出时另加 -log(P(D1)+P(D2)) 的权重: 读出位置的下一个词只落在 D1 / D2 上. "
                          "写进目录名 (-tm<w>)")
+    ap.add_argument("--null-prior", type=float, default=0.0,
+                    help="空输入先验项的权重 (training.null_prior): 每道选择题另编一份材料与问句都是占位词的菜单, "
+                         "要求各行分数相等, 兜底行除外. 要 candidate 架构的标量头读出. 写进目录名 (-np<w>)")
     ap.add_argument("--decision-option-batch-size", type=int, default=None, help="独立选项编码每批最多几项，默认32")
     ap.add_argument("--layout", default=DEFAULT_LAYOUT, choices=LAYOUTS,
                     help="context-first: 上下文在前, 前缀可作 KV cache 共享 (默认); menu-first: 菜单在前, 对照组")
@@ -864,6 +867,18 @@ def train_slot_rows(args) -> bool:
     return bool(args.type_marker or args.context_marker)
 
 
+def resolve_null_prior(args) -> float:
+    """--null-prior: 权重, >= 0. 大于 0 时要 candidate 架构的标量头读出: 这一项约束的是每个选项单独打出的那个分数."""
+    weight = getattr(args, "null_prior", 0.0)
+    if weight < 0:
+        raise SystemExit(f"--null-prior is a weight, >= 0; got {weight}")
+    if weight > 0:
+        record = resolve_architecture(args)
+        if record["kind"] != "candidate" or record.get("readout", "scorer") != "scorer":
+            raise SystemExit("--null-prior needs --architecture candidate with the scorer readout")
+    return weight
+
+
 def resolve_lr_decision(args) -> float | None:
     """决策层单独的学习率. 不给就是 None, 决策层照旧跟主干同组; 只有带决策层的架构能给, 且须 >= 0."""
     if args.lr_decision is None:
@@ -954,6 +969,7 @@ def run_tag(args) -> str:
         + (f"-lc{args.latent_curriculum.replace(',', '-')}" if getattr(args, "latent_curriculum", None) else "") \
         + (f"-llw{args.latent_lm_weight:g}" if getattr(args, "latent_curriculum", None) and getattr(args, "latent_lm_weight", 1.0) != 1.0 else "") \
         + (f"-tm{args.token_mass_weight:g}" if getattr(args, "token_mass_weight", 0.0) > 0 else "") \
+        + (f"-np{args.null_prior:g}" if getattr(args, "null_prior", 0.0) > 0 else "") \
         + (f"-hs{args.head_start}-bw{args.branch_weight:g}" if getattr(args, "head_start", None) else "") \
         + (f"-dist{args.distill_weight:g}" if getattr(args, "distill_weight", 0.0) > 0 else "") \
         + (f"-fade{args.distill_fade.replace(',', '-')}" if getattr(args, "distill_fade", None) else "") \
@@ -1068,7 +1084,7 @@ def main() -> None:
         contrast_qtypes=tuple(args.contrast_qtypes.split(",")) if args.contrast_qtypes else None,
         score_emd=args.score_emd, cot_weight=args.cot_weight,
         distill_weight=args.distill_weight, teacher_weight=args.teacher_weight, distill_fade=fade,
-        latent_curriculum=lat_curric, latent_lm_weight=args.latent_lm_weight,
+        latent_curriculum=lat_curric, latent_lm_weight=args.latent_lm_weight, null_prior=resolve_null_prior(args),
         eval_every=args.eval_every, initial_eval=args.initial_eval, save_every=args.save_every, probe_size=args.probe_size,
         probe_passes=args.probe_passes, seed=args.seed,
         candidate_prefix_cache=args.candidate_prefix_cache,
@@ -1082,6 +1098,7 @@ def main() -> None:
           f"consistency={args.consistency:g} contrast_weight={args.contrast_weight:g} contrast_margin={args.contrast_margin:g} "
           f"contrast_qtypes={args.contrast_qtypes} score_emd={args.score_emd:g} cot_weight={args.cot_weight:g} "
           f"distill_weight={args.distill_weight:g} teacher_weight={args.teacher_weight:g} distill_fade={args.distill_fade} "
+          f"null_prior={args.null_prior:g} "
           f"data_workers={cfg.data_workers} data_prefetch={cfg.data_prefetch} data_backend={cfg.data_backend} "
           f"device_prefetch={cfg.device_prefetch} "
           f"k={menu_k_range(args.k_min, args.k_max)}{' log' if args.k_log else ''} params {n_train:,}  "
