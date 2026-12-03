@@ -181,12 +181,32 @@ def menu_hits(logits: torch.Tensor, slot_ids: torch.Tensor, target: torch.Tensor
     return int(hits), int(scored)
 
 
+def expected_reward_loss(
+    kind: str, logits: torch.Tensor, slot_ids: torch.Tensor, reward: torch.Tensor, d_ids: list[int],
+    reduction: str = "mean",
+) -> torch.Tensor:
+    """期望奖励损失 -Σ p_i · r_i (vague 方向): reward (B, K) 与 slot_ids 平行, 每行一个 0/1 奖励.
+    概率落在任何 r=1 的行上都不罚, 落在 r=0 的行上才罚; r=1 的几行之间没有相互推挤的梯度.
+    分母按 kind (同 menu_log_probs). reduction="none" 返回每题一个值."""
+    p = menu_log_probs(kind, logits, slot_ids, d_ids).exp()
+    per = -torch.where(reward > 0, reward * p, torch.zeros_like(p)).sum(1)
+    return per if reduction == "none" else per.mean()
+
+
 def training_loss(
     kind: str, logits: torch.Tensor, slot_ids: torch.Tensor, gold: torch.Tensor, d_ids: list[int],
-    target: torch.Tensor | None = None,
+    target: torch.Tensor | None = None, reward: torch.Tensor | None = None, reward_row: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """训练循环用的损失. menu = 分母只有菜单 k 个槽; all-slots = 全部 D 槽; vocab = 整个词表.
-    target 给了就对这个分布求交叉熵 (软标签、标签平滑); 不给就只认 gold, 与加 target 之前逐位相同."""
+    target 给了就对这个分布求交叉熵 (软标签、标签平滑); 不给就只认 gold, 与加 target 之前逐位相同.
+    reward_row (B,) 有 True 时, 那几行换成期望奖励损失 (expected_reward_loss, 奖励在 reward 里), 其余行照旧,
+    整批按行平均; 没有奖励行时与不给这两个参数逐位相同."""
+    if reward_row is not None and bool(reward_row.any()):
+        tgt = target if target is not None else F.one_hot(gold, slot_ids.shape[1]).to(logits.dtype)
+        logp = menu_log_probs(kind, logits, slot_ids, d_ids)
+        ce = -torch.where(tgt > 0, tgt * logp, torch.zeros_like(logp)).sum(1)
+        rw = expected_reward_loss(kind, logits, slot_ids, reward, d_ids, reduction="none")
+        return torch.where(reward_row, rw, ce).mean()
     if target is not None:
         return target_cross_entropy(kind, logits, slot_ids, target, d_ids)
     if kind == "menu":

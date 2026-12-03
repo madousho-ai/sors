@@ -249,7 +249,7 @@ def step_loss(
     consistency · consistency_js (两种排法按描述对齐后的 JS, 按对平均); 不成对就报 ValueError.
     consistency 0 时 JS 是 None、总损失就是交叉熵那个张量."""
     ce = training_loss(cfg.loss, logits, b["slot_ids"], b["gold"], d_ids,
-                       target=step_target(exs, b, cfg.label_smoothing))
+                       target=step_target(exs, b, cfg.label_smoothing), reward=b.get("reward"), reward_row=b.get("reward_row"))
     margin = contrast_term(cfg, exs, b, logits)
     total = ce if margin is None else ce + cfg.contrast_weight * margin
     emd = score_term(cfg, exs, b, logits)
@@ -373,7 +373,9 @@ def backward_groups(m, cfg: TrainConfig, exs: list[MenuExample], b: dict, d_ids:
             logits = last_logits(m, b["input_ids"][rows][:, -text_width:], b["attention_mask"][rows][:, -text_width:])
         slots, gold, targets = b["slot_ids"][rows], b["gold"][rows], b["target"][rows]
         ce = training_loss(cfg.loss, logits, slots, gold, d_ids,
-                           target=None if target is None else target[rows])
+                           target=None if target is None else target[rows],
+                           reward=b["reward"][rows] if "reward" in b else None,
+                           reward_row=b["reward_row"][rows] if "reward_row" in b else None)
         js = consistency_js(logits, slots, alignment[units]) if paired else None
         weight = len(rows) / size
         loss = ce if js is None else ce + cfg.consistency * js

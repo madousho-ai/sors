@@ -73,14 +73,18 @@ def targets(examples, d_ids, k_max):
     """Labels and output coordinates shared by all encoders."""
     slot_ids = torch.full((len(examples), k_max), -1, dtype=torch.long)
     target = torch.zeros((len(examples), k_max), dtype=torch.float32)
+    reward = torch.zeros((len(examples), k_max), dtype=torch.float32)
     for i, ex in enumerate(examples):
         slot_ids[i, : len(ex.options)] = torch.tensor([d_ids[c] for c in ex.slot_codes])
         if ex.target is None:
             target[i, ex.gold_idx] = 1.0
         else:
             target[i, : len(ex.options)] = torch.tensor(ex.target, dtype=torch.float32)
+        if ex.reward is not None:
+            reward[i, : len(ex.options)] = torch.tensor(ex.reward, dtype=torch.float32)
     gold = torch.tensor([ex.gold_idx for ex in examples], dtype=torch.long)
-    return {"slot_ids": slot_ids, "gold": gold, "target": target}
+    reward_row = torch.tensor([ex.reward is not None for ex in examples], dtype=torch.bool)
+    return {"slot_ids": slot_ids, "gold": gold, "target": target, "reward": reward, "reward_row": reward_row}
 
 
 def length_groups(attention_mask: torch.Tensor, n: int) -> list[torch.Tensor]:

@@ -56,8 +56,12 @@ class MenuExample:
     # 以及接在隐式位置后面、还没换掉的那段计算过程 (训练时算下一个词的损失; None = 没有). 推理永远不用
     latent_n: int | None = None
     latent_text: str | None = None
+    # vague 方向: 与 options 平行的 0/1 奖励, 训练换成期望奖励损失 (loss.expected_reward_loss); None = 不是奖励题
+    reward: list[int] | None = None
 
     def __post_init__(self):
+        if self.reward is not None and (len(self.reward) != len(self.options) or not any(self.reward)):
+            raise ValueError(f"reward needs one 0/1 per option ({len(self.options)}) and at least one 1, got {self.reward}")
         if self.query.count(IMAGE_MARK) != len(self.images):
             raise ValueError(f"query has {self.query.count(IMAGE_MARK)} image marks but {len(self.images)} images")
         # D 槽只有 N_SLOTS 个. 把菜单压到这个数以内是各数据集管线的责任, 压不住就在抽样当下报错.
@@ -160,6 +164,7 @@ def reorder_menu(ex: MenuExample, rows: list[int], codes: list[int] | None = Non
     options = [ex.options[r] for r in rows]
     return replace(ex, options=options, option_names=[ex.option_names[r] for r in rows],
                    gold_idx=rows.index(ex.gold_idx), codes=codes, target=target,
+                   reward=None if ex.reward is None else [ex.reward[r] for r in rows],
                    decoy=ex.decoy if ex.decoy in options else None)
 
 

@@ -72,6 +72,7 @@ class V5Item:
     traces: dict | None = None  # 蒸馏老师读的计算过程 {(说法下标, 问法下标): 文本} (attach_traces); None = 没有
     langs: tuple[str, ...] | None = None  # 每种说法的语言, 与 texts 一一对应; None = 全是英文 (数据没有 i18n/)
     i18n: dict | None = None  # {语言: {"asks", "rows", "bare", "fallback_row"}}: 抽到这种语言的说法时题目这样显示
+    reward: list[int] | None = None  # 绑定写了 "reward": true: 各行 0/1 奖励 (answer 里权重 > 0 的行为 1), 训练用期望奖励损失
 
 
 def attach_traces(items: list[V5Item], traces) -> list[V5Item]:
@@ -132,6 +133,7 @@ def _item(schema, domain: str, c: dict, b: dict, q: dict, overlay: dict | None =
         gold = max(range(len(w)), key=w.__getitem__)
     else:
         target, gold = None, (a if kind == "score" else names.index(a))
+    reward = [int(float(a.get(n, 0)) > 0) for n in names] if b.get("reward") is True and isinstance(a, dict) else None
     fallback = b.get("fallback")
     extra, extra_bare = None, None
     if fallback:
@@ -143,7 +145,7 @@ def _item(schema, domain: str, c: dict, b: dict, q: dict, overlay: dict | None =
                   asks=list(q["ask"]), rows=rows, bare=bare, qtype={"yes_no": "bool", "score": "score"}.get(kind, "choice"),
                   target=target, gold=gold, fallback_row=extra, fallback_bare=extra_bare,
                   fallback_correct=b.get("fallback_correct") is True or (fallback, b.get("uncertainty")) in
-                  (("other", "menu_missing"), ("unknown", "insufficient_evidence")), cot=b.get("cot"))
+                  (("other", "menu_missing"), ("unknown", "insufficient_evidence")), cot=b.get("cot"), reward=reward)
 
 
 def load_synth_v5(data_dir=None, *, datasets_dir=None) -> list[V5Item]:
@@ -327,7 +329,7 @@ def _example(it: V5Item, masked: bool, query: str, other: str | None, question: 
         partner_trace = it.traces.get((it.texts.index(other), ai)) if other is not None else None
     ex = MenuExample(query=query, options=list(range(k)), gold_idx=it.gold, label=it.gold, option_names=list(rows),
                      context_label=it.label, question=question, qtype=it.qtype, target=it.target,
-                     partner_query=other, cot=it.cot, trace=trace, partner_trace=partner_trace)
+                     partner_query=other, cot=it.cot, trace=trace, partner_trace=partner_trace, reward=it.reward)
     return reorder_menu(ex, rng.sample(range(k), k))
 
 
@@ -342,7 +344,8 @@ def _add_fallback(it: V5Item) -> V5Item:
     if k >= 256:
         raise ValueError("fallback augmentation needs a free menu slot (maximum 256)")
     target = None if it.fallback_correct or it.target is None else [*it.target, 0.0]
-    return replace(it, rows=[*it.rows, it.fallback_row],
+    reward = None if it.fallback_correct or it.reward is None else [*it.reward, 0]
+    return replace(it, rows=[*it.rows, it.fallback_row], reward=reward,
                    bare=[*it.bare, it.fallback_bare] if it.bare is not None else None,
                    gold=k if it.fallback_correct else it.gold, target=target, qtype="choice")
 
