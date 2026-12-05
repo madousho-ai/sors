@@ -136,7 +136,8 @@ def load_pretrained(directory, *, device="cuda", attn_implementation="sdpa", all
         with torch.no_grad():
             for name, parameter in parameters.items():
                 parameter.data = parameter.data.to(_DTYPES[record["parameter_dtypes"][name]])
-        load_model(model, directory / "model.safetensors", strict=True, device=str(device))
+        # 先读进内存再逐个拷进参数: 直接读到 GPU 会让整份权重在显存里同时存在两份.
+        load_model(model, directory / "model.safetensors", strict=True, device="cpu")
         _configure_linear_attention(raw, allow_kernel_download=allow_kernel_download)
     training = record["training_config"]
     if record["architecture"]["kind"] == "candidate":

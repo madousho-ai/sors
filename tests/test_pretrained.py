@@ -191,3 +191,27 @@ def test_complete_slot_model_preserves_the_language_model_readout():
         with torch.inference_mode():
             actual = last_logits(restored, data["input_ids"], data["attention_mask"])
         torch.testing.assert_close(actual, expected, atol=0, rtol=0)
+
+
+def test_loading_onto_cuda_never_holds_a_second_copy_of_the_weights():
+    """权重文件整份读进显存再拷进参数, 峰值就是两份权重; 8GB 的卡装 2B 加视觉编码器会 OOM."""
+    import pytest
+    if not torch.cuda.is_available():
+        pytest.skip("needs CUDA")
+    module = api()
+    model, tok, _, _ = tiny_model("candidate", False, family="qwen35", trainable="full")
+    with tempfile.TemporaryDirectory() as directory:
+        folder = Path(directory) / "release"
+        module.save_pretrained(model, tok, settings(), folder)
+        weights = (folder / "model.safetensors").stat().st_size
+        torch.cuda.empty_cache()
+        before = torch.cuda.memory_allocated()
+        torch.cuda.reset_peak_memory_stats()
+        restored, _, _, _ = module.load_pretrained(folder, device="cuda")
+        torch.cuda.synchronize()
+        resident = torch.cuda.memory_allocated() - before
+        peak = torch.cuda.max_memory_allocated() - before
+        assert resident >= weights * 0.9
+        assert peak < resident + weights * 0.5, f"peak {peak} vs resident {resident}: weights staged on the GPU"
+        del restored
+        torch.cuda.empty_cache()
